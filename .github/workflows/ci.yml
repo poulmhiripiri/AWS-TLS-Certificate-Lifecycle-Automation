@@ -1,0 +1,16 @@
+name: Review TLS project
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install 'cfn-lint>=1.40,<2'
+      - run: cfn-lint -r us-east-1 -t infra/edge.yaml infra/monitor-role.yaml
+      - run: python3 -m unittest discover -s tests -v
+      - run: bash -n scripts/probe-group

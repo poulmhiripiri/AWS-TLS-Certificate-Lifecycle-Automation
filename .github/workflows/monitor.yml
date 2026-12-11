@@ -1,0 +1,59 @@
+name: Check live TLS and ACM renewal
+on:
+  schedule:
+    - cron: '21 7 * * *'
+    - cron: '42 8 * * 1'
+  workflow_dispatch:
+    inputs:
+      send_weekly_review:
+        description: Send the governance snapshot
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  monitor:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      HOSTNAME: ${{ vars.TLS_HOSTNAME }}
+      ACM_ARN: ${{ vars.TLS_CERTIFICATE_ARN }}
+      DISTRIBUTION_ID: ${{ vars.TLS_DISTRIBUTION_ID }}
+      PIPELINE_NAME: ${{ vars.TLS_PIPELINE_NAME }}
+      ALERT_TOPIC: ${{ vars.TLS_ALERT_TOPIC_ARN }}
+      REVIEW_TOPIC: ${{ vars.TLS_REVIEW_TOPIC_ARN }}
+      WEEKLY: ${{ github.event.schedule == '42 8 * * 1' || inputs.send_weekly_review == true }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.TLS_MONITOR_ROLE_ARN }}
+          aws-region: us-east-1
+      - name: Probe and publish the report
+        shell: bash
+        run: |
+          : "${HOSTNAME:?}" "${ACM_ARN:?}" "${DISTRIBUTION_ID:?}" "${PIPELINE_NAME:?}"
+          : "${ALERT_TOPIC:?}" "${REVIEW_TOPIC:?}"
+          status=0
+          python3 scripts/observe.py --host "$HOSTNAME" --certificate-arn "$ACM_ARN" \
+            --distribution-id "$DISTRIBUTION_ID" --pipeline "$PIPELINE_NAME" \
+            --out evidence || status=$?
+          cat evidence/summary.txt >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$WEEKLY" == true ]]; then
+            aws sns publish --topic-arn "$REVIEW_TOPIC" --subject 'Weekly TLS risk review' \
+              --message file://evidence/summary.txt
+          fi
+          if (( status != 0 )); then
+            aws sns publish --topic-arn "$ALERT_TOPIC" --subject 'TLS finding requires review' \
+              --message file://evidence/summary.txt
+          fi
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tls-evidence
+          path: evidence/
+          retention-days: 30

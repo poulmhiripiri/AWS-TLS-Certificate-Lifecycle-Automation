@@ -1,0 +1,53 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: GitHub Actions read access and SNS reporting for the TLS lifecycle lab
+Parameters:
+  OidcProviderArn:
+    Type: String
+  Repository:
+    Type: String
+    AllowedPattern: '[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+'
+  CertificateArn:
+    Type: String
+  DistributionId:
+    Type: String
+  PipelineName:
+    Type: String
+  AlertTopicArn:
+    Type: String
+  ReviewTopicArn:
+    Type: String
+Resources:
+  MonitorRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Ref OidcProviderArn
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Sub 'repo:${Repository}:ref:refs/heads/main'
+      Policies:
+        - PolicyName: CheckEdgeAndReport
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [acm:DescribeCertificate, acm:GetCertificate]
+                Resource: !Ref CertificateArn
+              - Effect: Allow
+                Action: cloudfront:GetDistribution
+                Resource: !Sub 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${DistributionId}'
+              - Effect: Allow
+                Action: codepipeline:ListPipelineExecutions
+                Resource: !Sub 'arn:${AWS::Partition}:codepipeline:${AWS::Region}:${AWS::AccountId}:${PipelineName}'
+              - Effect: Allow
+                Action: sns:Publish
+                Resource: [!Ref AlertTopicArn, !Ref ReviewTopicArn]
+Outputs:
+  MonitorRoleArn:
+    Value: !GetAtt MonitorRole.Arn

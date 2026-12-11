@@ -1,0 +1,15 @@
+version: 0.2
+phases:
+  pre_build:
+    commands:
+      - python3 -m unittest discover -s tests -v
+      - test -s site/index.html
+      - test ! -e site/release.json
+      - test -n "${CODEBUILD_RESOLVED_SOURCE_VERSION:-}"
+  build:
+    commands:
+      - aws s3 cp site/ "s3://${SITE_BUCKET}/" --recursive --no-progress
+      - >-
+        python3 -c 'import json, os; print(json.dumps({"revision": os.environ["CODEBUILD_RESOLVED_SOURCE_VERSION"]}))' > /tmp/release.json
+      - aws s3 cp /tmp/release.json "s3://${SITE_BUCKET}/release.json" --content-type application/json --no-progress
+      - python3 scripts/observe.py --host "$HOSTNAME" --expect-revision "$CODEBUILD_RESOLVED_SOURCE_VERSION" --retries 12 --out /tmp/tls-deployment
